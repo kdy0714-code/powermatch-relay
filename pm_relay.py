@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import pm_rules
 
-RELAY_VERSION = 3
+RELAY_VERSION = 4
 MAX_ROOMS = 50
 MAX_PEOPLE = pm_rules.SHARED["max_people"]
 MAX_BODY = 3 * 1024 * 1024          # 코스 데이터 포함
@@ -28,6 +28,7 @@ LIB_MAX_ITEMS = 600
 LIB_MAX_BYTES = 300 * 1024 * 1024
 LIB_KINDS = ("course", "ride", "race")
 LOBBY_TTL = 3 * 3600                # 시작하지 않은 방은 3시간 뒤 정리
+GHOST_TTL = 60                      # 모두 사라진 대기실은 1분 뒤 정리(방장이 창을 그냥 닫은 경우)
 DONE_TTL = 40 * 60                  # 끝난 방은 40분 보관
 OFFLINE = pm_rules.SHARED["offline_sec"]                        # 이 시간(초) 동안 소식이 없으면 연결 끊김
 GIVE_UP = pm_rules.SHARED["give_up_sec"]                        # 경주 중 이 시간 동안 소식이 없으면 기권 처리
@@ -233,7 +234,8 @@ class Relay:
         for code, r in list(self.rooms.items()):
             idle = now - max(p["seen"] for p in r["people"].values()) if r["people"] else now - r["created"]
             if (r["status"] == "finished" and now - r["ended"] > DONE_TTL) or \
-               (r["status"] == "lobby" and (now - r["created"] > LOBBY_TTL or idle > 15 * 60)) or \
+               (r["status"] == "lobby" and (now - r["created"] > LOBBY_TTL or idle > GHOST_TTL)) or \
+               (r["status"] != "finished" and idle > 5 * 60) or \
                idle > 2 * 3600:
                 del self.rooms[code]
         for ip in list(self.hits):
@@ -314,6 +316,8 @@ class Relay:
         for r in self.rooms.values():
             if r["status"] == "finished":
                 continue
+            if r["people"] and all(time.time() - p["seen"] >= OFFLINE or p["left"] for p in r["people"].values()):
+                continue        # 아무도 접속해 있지 않은 방은 목록에 보이지 않는다
             host = r["people"].get(r.get("host"))
             c = r["cfg"]
             out.append({"code": r["code"], "kind": c["kind"], "ko": pm_rules.ko(c["kind"]),
