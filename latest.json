@@ -12,5 +12,13 @@
  "min": {
   "pc": "3.12.3",
   "phone": "0.5.2"
+ },
+ "phone": {
+  "version": "0.6.0",
+  "date": "2026-11-28",
+  "notes": [
+   "폰 앱 v0.6.0"
+  ],
+  "url": "https://github.com/kdy0714-code/powermatch-relay/raw/main/downloads/PowerMatch.apk"
  }
 }
