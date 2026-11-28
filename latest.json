@@ -1,13 +1,13 @@
 {
  "pc": {
-  "version": "3.13.0",
+  "version": "3.13.1",
   "date": "2026-11-28",
   "notes": [
-   "개인정보 기본값을 꺼 둠, 너무 오래된 앱은 대결 전에 업데이트 안내, 새 버전을 인터넷으로 확인(GitHub), 종료 정리 오류 기록"
+   "설치판에서 문서 폴더에 하위 폴더를 만들지 못해 켜지지 않던 문제 수정: 쓸 수 없으면 자동으로 다른 기록 폴더를 사용"
   ],
   "url": "https://github.com/kdy0714-code/powermatch-relay/raw/main/downloads/PowerMatch_update.zip",
-  "sha256": "83244bb8b85838d7019bc5a562d80dfafe8db12ed0d50777bafa1eb50d65faa3",
-  "size": 2177080
+  "sha256": "91ba2e94e42631aa150afcc778773162454b0839723deeb24da5e379395e2473",
+  "size": 2177350
  },
  "min": {
   "pc": "3.12.3",
