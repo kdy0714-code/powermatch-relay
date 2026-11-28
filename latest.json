@@ -1,13 +1,13 @@
 {
  "pc": {
-  "version": "3.13.1",
+  "version": "3.14.0",
   "date": "2026-11-28",
   "notes": [
-   "설치판에서 문서 폴더에 하위 폴더를 만들지 못해 켜지지 않던 문제 수정: 쓸 수 없으면 자동으로 다른 기록 폴더를 사용"
+   "방장 넘기기와 방장이 사라지면 자동 승계, 대결 서버가 다시 켜져도 대기실이 자동으로 다시 연결됨, exe 판도 앱 안에서 업데이트, 화면 소스를 여러 파일로 정리"
   ],
   "url": "https://github.com/kdy0714-code/powermatch-relay/raw/main/downloads/PowerMatch_update.zip",
-  "sha256": "91ba2e94e42631aa150afcc778773162454b0839723deeb24da5e379395e2473",
-  "size": 2177350
+  "sha256": "625500c06d02e22123b02e1ee6f269ae4899bfd386790eaf73a921ed09b9d55d",
+  "size": 2190399
  },
  "min": {
   "pc": "3.12.3",
