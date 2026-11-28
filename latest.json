@@ -1,0 +1,16 @@
+{
+ "pc": {
+  "version": "3.13.0",
+  "date": "2026-11-28",
+  "notes": [
+   "개인정보 기본값을 꺼 둠, 너무 오래된 앱은 대결 전에 업데이트 안내, 새 버전을 인터넷으로 확인(GitHub), 종료 정리 오류 기록"
+  ],
+  "url": "https://github.com/kdy0714-code/powermatch-relay/raw/main/downloads/PowerMatch_update.zip",
+  "sha256": "83244bb8b85838d7019bc5a562d80dfafe8db12ed0d50777bafa1eb50d65faa3",
+  "size": 2177080
+ },
+ "min": {
+  "pc": "3.12.3",
+  "phone": "0.5.2"
+ }
+}

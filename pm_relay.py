@@ -19,7 +19,9 @@ from urllib.parse import urlparse
 
 import pm_rules
 
-RELAY_VERSION = 4
+RELAY_VERSION = 5
+# 이보다 낮은 앱은 방을 만들거나 들어갈 수 없다(앱이 버전을 보내지 않은 아주 오래된 앱은 막지 않는다).
+MIN_CLIENT = {"pc": "3.12.3", "phone": "0.5.2"}
 MAX_ROOMS = 50
 MAX_PEOPLE = pm_rules.SHARED["max_people"]
 MAX_BODY = 3 * 1024 * 1024          # 코스 데이터 포함
@@ -365,6 +367,26 @@ class Relay:
         return v
 
     # ---------------------------------------------------------------- API
+    @staticmethod
+    def _vt(v):
+        out = []
+        for p in str(v).split("."):
+            try:
+                out.append(int(p))
+            except ValueError:
+                out.append(0)
+        return tuple(out)
+
+    def _check_client(self, b):
+        """앱이 보낸 'pc/3.13.0' 같은 값이 최소 버전보다 낮으면 막는다."""
+        cv = str(b.get("cv") or "")
+        if "/" not in cv:
+            return
+        kind, ver = cv.split("/", 1)
+        need = MIN_CLIENT.get(kind)
+        if need and self._vt(ver) < self._vt(need):
+            raise ValueError("앱이 너무 오래되어 대결을 할 수 없습니다. 새 버전(v%s 이상)으로 업데이트해 주세요." % need)
+
     def handle(self, path, b, ip):
         with self.lock:
             self._cleanup()
@@ -373,7 +395,9 @@ class Relay:
                         "key": bool(self.key), "rooms": len(self.rooms), "lib": True}
             if path == "list":
                 self._limit(ip, 120)
-                return {"now": time.time(), "max": MAX_PEOPLE, "rooms": self._listing()}
+                return {"now": time.time(), "max": MAX_PEOPLE, "rooms": self._listing(), "min": MIN_CLIENT}
+            if path in ("create", "join"):
+                self._check_client(b)
             if path == "create":
                 self._limit(ip)
                 if self.key and not secrets.compare_digest(str(b.get("key") or ""), self.key):
