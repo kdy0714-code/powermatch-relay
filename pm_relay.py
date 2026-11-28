@@ -19,9 +19,11 @@ from urllib.parse import urlparse
 
 import pm_rules
 
-RELAY_VERSION = 5
+RELAY_VERSION = 6
 # 이보다 낮은 앱은 방을 만들거나 들어갈 수 없다(앱이 버전을 보내지 않은 아주 오래된 앱은 막지 않는다).
 MIN_CLIENT = {"pc": "3.12.3", "phone": "0.5.2"}
+HOST_AWAY = 20                      # 방장이 이 시간(초) 넘게 소식이 없으면 다른 온라인 참가자에게 방장을 넘긴다
+SNAP_KEEP = 15 * 60                 # 서버를 다시 켠 뒤 이 시간(초) 안에 소식이 있던 대기실만 되살린다
 MAX_ROOMS = 50
 MAX_PEOPLE = pm_rules.SHARED["max_people"]
 MAX_BODY = 3 * 1024 * 1024          # 코스 데이터 포함
@@ -173,12 +175,50 @@ class Library:
 
 
 class Relay:
-    def __init__(self, key="", log=print):
+    def __init__(self, key="", log=print, state_file=None):
         self.key = key or ""
         self.log = log
         self.rooms = {}
         self.lock = threading.Lock()
         self.hits = {}
+        self.state_file = state_file
+        self._snap_t = 0.0
+        self._load_state()
+
+    # ---------------------------------------------------------------- 서버를 다시 켜도 대기실이 남도록 파일에 보관
+    def _save_state(self, force=False):
+        if not self.state_file or (not force and time.time() - self._snap_t < 3):
+            return
+        self._snap_t = time.time()
+        try:
+            keep = {c: r for c, r in self.rooms.items() if r["status"] == "lobby"}   # 경주 중·끝난 방은 되살리지 않는다
+            tmp = self.state_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"saved": time.time(), "rooms": keep}, f, ensure_ascii=False)
+            os.replace(tmp, self.state_file)
+        except Exception as e:
+            self.log("방 정보 보관 실패: %r" % (e,))
+
+    def _load_state(self):
+        if not self.state_file or not os.path.exists(self.state_file):
+            return
+        try:
+            with open(self.state_file, encoding="utf-8") as f:
+                d = json.load(f)
+            now = time.time()
+            if now - float(d.get("saved") or 0) > SNAP_KEEP:
+                return
+            for c, r in (d.get("rooms") or {}).items():
+                if r.get("status") != "lobby" or not r.get("people"):
+                    continue
+                for q in r["people"].values():
+                    q["seen"] = now                 # 다시 연결할 시간을 준다
+                r["created"] = now
+                self.rooms[c] = r
+            if self.rooms:
+                self.log("보관해 둔 대기실 %d개를 되살렸습니다." % len(self.rooms))
+        except Exception as e:
+            self.log("보관한 방 정보를 읽지 못했습니다: %r" % (e,))
 
     # ---------------------------------------------------------------- 도움
     def _code(self):
@@ -261,6 +301,13 @@ class Relay:
         now = time.time()
         for p in r["people"].values():
             p["online"] = (not p["left"]) and now - p["seen"] < OFFLINE
+        h = r["people"].get(r.get("host"))
+        if h is not None and (h["left"] or now - h["seen"] > HOST_AWAY):
+            alive = sorted((q for q in r["people"].values() if q.get("online") and q is not h),
+                           key=lambda q: q["joined"])
+            if alive:                                   # 방장이 사라지면 가장 먼저 들어온 온라인 참가자가 방장
+                r["host"] = alive[0]["pid"]
+                self.log("방 %s 방장 이어받음: %s" % (r["code"], alive[0]["nick"]))
         if r["status"] == "countdown" and now >= r["start_at"]:
             r["status"] = "running"
         if r["status"] != "running":
@@ -388,6 +435,16 @@ class Relay:
             raise ValueError("앱이 너무 오래되어 대결을 할 수 없습니다. 새 버전(v%s 이상)으로 업데이트해 주세요." % need)
 
     def handle(self, path, b, ip):
+        out = self._handle(path, b, ip)
+        if path not in ("hello", "list", "sync"):
+            with self.lock:
+                self._save_state(True)
+        elif path == "sync":
+            with self.lock:
+                self._save_state()
+        return out
+
+    def _handle(self, path, b, ip):
         with self.lock:
             self._cleanup()
             if path == "hello":
@@ -396,6 +453,19 @@ class Relay:
             if path == "list":
                 self._limit(ip, 120)
                 return {"now": time.time(), "max": MAX_PEOPLE, "rooms": self._listing(), "min": MIN_CLIENT}
+            want = None
+            if path == "restore":
+                # 서버가 다시 켜져 방이 사라졌을 때 앱이 같은 번호로 방을 다시 열거나 다시 들어온다
+                self._check_client(b)
+                code = str(b.get("code") or "").strip().upper()
+                if len(code) != 5 or any(ch not in CODE_CHARS for ch in code):
+                    raise ValueError("방 번호가 올바르지 않습니다.")
+                if code in self.rooms:
+                    path = "join"
+                elif b.get("was_host") and b.get("cfg"):
+                    path, want = "create", code
+                else:
+                    raise ValueError("방이 다시 열리기를 기다리는 중입니다.")
             if path in ("create", "join"):
                 self._check_client(b)
             if path == "create":
@@ -407,7 +477,7 @@ class Relay:
                 cfg = pm_rules.normalize(b.get("cfg") or b, True)
                 kind = cfg["kind"]
                 course = _clean_course(b.get("course")) if pm_rules.KINDS[kind]["track"] else None
-                code = self._code()
+                code = want or self._code()
                 r = {"code": code, "course": course, "course_rev": 1, "status": "lobby", "people": {}, "seq": 0,
                      "racers": [], "created": time.time(), "round": 0, "cfg": cfg,
                      "password": str(b.get("password") or "").strip()[:12]}
@@ -424,7 +494,15 @@ class Relay:
                     raise ValueError("방 비밀번호가 맞지 않습니다.")
                 if r["status"] != "lobby" and r["status"] != "finished":
                     raise ValueError("이미 경주가 시작된 방입니다. 끝난 뒤에 들어와 주세요.")
-                p = self._person(r, b.get("nick"), b.get("info"))
+                old = next((q for q in r["people"].values() if q["nick"] == " ".join(str(b.get("nick") or "").split())[:16]
+                            and not q.get("online", True)), None) if b.get("rejoin") else None
+                if old is not None:                         # 같은 사람이 다시 들어오는 경우(연결이 끊겼다 돌아옴)
+                    old["token"] = secrets.token_urlsafe(16)
+                    old["left"] = False
+                    old["seen"] = time.time()
+                    p = old
+                else:
+                    p = self._person(r, b.get("nick"), b.get("info"))
                 self._advance(r)
                 self.log("방 %s 들어옴: %s" % (r["code"], p["nick"]))
                 return {"pid": p["pid"], "token": p["token"], "room": self.view(r, p, full=True)}
@@ -519,6 +597,16 @@ class Relay:
                     raise ValueError("방장만 할 수 있습니다.")
                 if r["status"] == "finished":
                     self._reset(r)
+                return {"room": self.view(r, p)}
+            if path == "handoff":
+                if p["pid"] != r["host"]:
+                    raise ValueError("방장만 넘길 수 있습니다.")
+                self._advance(r)
+                q = r["people"].get(str(b.get("to")))
+                if q is None or q is p or q["left"] or not q.get("online"):
+                    raise ValueError("지금 방에 접속해 있는 다른 참가자를 골라 주세요.")
+                r["host"] = q["pid"]
+                self.log("방 %s 방장 넘김: %s → %s" % (r["code"], p["nick"], q["nick"]))
                 return {"room": self.view(r, p)}
             if path == "leave":
                 p["left"] = True
@@ -639,8 +727,8 @@ def make_handler(relay, library=None):
 class RelayServer:
     """PowerMatch 안에서 켜고 끄는 중계 서버."""
 
-    def __init__(self, port=8770, key="", host="127.0.0.1", log=print, lib_dir=None):
-        self.relay = Relay(key, log)
+    def __init__(self, port=8770, key="", host="127.0.0.1", log=print, lib_dir=None, state_file=None):
+        self.relay = Relay(key, log, state_file)
         self.library = Library(lib_dir, log)
         self.srv = ThreadingHTTPServer((host, port), make_handler(self.relay, self.library))
         self.srv.daemon_threads = True
@@ -662,7 +750,8 @@ def main():
     port = int(os.environ.get("PORT") or a.port)            # Render 같은 곳은 PORT 를 알려 준다
     host = "0.0.0.0" if (a.lan or os.environ.get("PORT")) else "127.0.0.1"
     key = a.key or os.environ.get("RELAY_KEY", "")
-    rs = RelayServer(port, key, host,
+    here = os.path.dirname(os.path.abspath(__file__))
+    rs = RelayServer(port, key, host, state_file=os.environ.get("RELAY_STATE") or os.path.join(here, "relay_state.json"),
                      log=lambda m: print(time.strftime("%H:%M:%S"), m, flush=True),
                      lib_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "share_server"))
     print("PowerMatch 대결 서버: http://%s:%d/  (열쇠 %s)" % (host, rs.port, "있음" if key else "없음"), flush=True)
