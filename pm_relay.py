@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import pm_rules
 
-RELAY_VERSION = 6
+RELAY_VERSION = 7
 # 이보다 낮은 앱은 방을 만들거나 들어갈 수 없다(앱이 버전을 보내지 않은 아주 오래된 앱은 막지 않는다).
 MIN_CLIENT = {"pc": "3.12.3", "phone": "0.5.2"}
 HOST_AWAY = 20                      # 방장이 이 시간(초) 넘게 소식이 없으면 다른 온라인 참가자에게 방장을 넘긴다
@@ -392,7 +392,8 @@ class Relay:
              (int(r["ended"] - r["start_at"]) if r["status"] == "finished" and r.get("start_at") else 0),
              "people": [{"pid": p["pid"], "nick": p["nick"], "color": p["color"], "ready": p["ready"],
                          "online": p.get("online", True), "left": p["left"], "racer": p["pid"] in r["racers"],
-                         "weight": p["weight"], "ftp": p["ftp"]}
+                         "weight": p["weight"], "ftp": p["ftp"],
+                         "voice": bool(p.get("voice") and now - p.get("voice_at", 0) < 6)}
                         for p in r["people"].values() if not (p["left"] and p["pid"] not in r["racers"])],
              "board": r.get("final") or (self._board(r) if r["status"] in ("running", "countdown") else []),
              "round": r["round"], "course_rev": r.get("course_rev", 0), "cfg": r["cfg"],
@@ -436,7 +437,7 @@ class Relay:
 
     def handle(self, path, b, ip):
         out = self._handle(path, b, ip)
-        if path not in ("hello", "list", "sync"):
+        if path not in ("hello", "list", "sync", "voice"):
             with self.lock:
                 self._save_state(True)
         elif path == "sync":
@@ -538,6 +539,30 @@ class Relay:
                                            keep.get("cad"), keep.get("d"), keep.get("v")])
                     self._advance(r)
                 return {"room": self.view(r, p, full=bool(b.get("full")))}
+            if path == "voice":
+                # 음성 대화 연결 정보(WebRTC 신호)만 전달한다. 소리는 서버를 거치지 않는다.
+                p["voice"] = bool(b.get("on"))
+                p["voice_at"] = time.time()
+                st = b.get("st")
+                if isinstance(st, dict):
+                    p["vst"] = {str(k)[:12]: v for k, v in list(st.items())[:8] if v in ("ok", "try", "fail")}
+                if p["voice"]:
+                    for m in (b.get("out") or [])[:30]:
+                        if not isinstance(m, dict):
+                            continue
+                        q = r["people"].get(str(m.get("to")))
+                        msg = m.get("m")
+                        if q is None or q is p or not isinstance(msg, str) or len(msg) > 8000:
+                            continue
+                        box = q.setdefault("vbox", [])
+                        box.append({"from": p["pid"], "m": msg})
+                        del box[:-60]
+                vin = p.pop("vbox", []) if p["voice"] else []
+                p.pop("vbox", None) if not p["voice"] else None
+                on = [q["pid"] for q in r["people"].values()
+                      if q.get("voice") and time.time() - q.get("voice_at", 0) < 6 and not q["left"]]
+                vst = {q["pid"]: q.get("vst") or {} for q in r["people"].values() if q["pid"] in on}
+                return {"vin": vin, "von": on, "vst": vst}
             if path == "ready":
                 if r["status"] == "lobby":
                     p["ready"] = bool(b.get("ready"))
